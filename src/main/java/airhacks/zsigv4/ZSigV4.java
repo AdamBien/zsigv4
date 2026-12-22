@@ -4,7 +4,8 @@ import module java.base;
 import module java.net.http;
 
 /// The AWS access found in the environment. Signs a request to an AWS service with
-/// AWS Signature Version 4 and classifies the answer of a service that refuses a request.
+/// [AWS Signature Version 4](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_sigv.html)
+/// and classifies the answer of a service that refuses a request.
 ///
 /// Copy this file into a project; it needs nothing but the JDK.
 /// Not covered: Amazon S3, presigned URLs, Signature Version 4A, removal of dot segments from a path.
