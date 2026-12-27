@@ -24,9 +24,10 @@ try (var client = HttpClient.newHttpClient()) {
 ```
 
 - `request(service, method, address, headers, payload)` returns a signed `HttpRequest.Builder`. The given headers are sent and signed.
-- `headers(service, method, address, headers, payload, now)` returns only the headers to add (`x-amz-date`, `x-amz-security-token`, `authorization`), for a request built elsewhere.
+- `headers(service, method, address, headers, payload, now)` returns only the headers to add (`x-amz-date`, `x-amz-security-token`, `authorization`, for Amazon S3 also `x-amz-content-sha256`), for a request built elsewhere.
 - `service` is the name AWS signs with, `endpoint(name)` takes the name that starts the host. They differ for some services: Bedrock signs as `bedrock` and answers at `bedrock-runtime`.
 - Encode query names and values with `ZSigV4.encoded`. AWS signs RFC 3986 encoding only: a space is `%20`, never `+`.
+- For Amazon S3, sign as `s3` and encode every segment of the object key with `ZSigV4.encoded`, leaving the `/` between them as it is.
 
 ## Environment
 
@@ -54,7 +55,7 @@ eval "$(aws configure export-credentials --format env)"
 | `ACCESS_MISSING` | key id or secret key is not in the environment; no request is sent |
 | `ACCESS_EXPIRED` | AWS answers `ExpiredToken` or `ExpiredTokenException` |
 | `ACCESS_DENIED` | AWS does not accept the credentials, the signature or the permission; HTTP 401 and 403 |
-| `THROTTLED` | AWS answers with a throttling type or HTTP 429 |
+| `THROTTLED` | AWS answers with a throttling type, such as `SlowDown` from Amazon S3, or HTTP 429 |
 | `UNAVAILABLE` | the service is not reached or answers with HTTP 5xx |
 | `REFUSED` | every other answer without success, e.g. a validation error |
 
@@ -62,7 +63,7 @@ AWS names the error in the `x-amzn-ErrorType` header, in a JSON body or in an XM
 
 ## Not covered
 
-- Amazon S3: it signs with an `x-amz-content-sha256` header and encodes the path once
+- Amazon S3 variants that sign with another name than `s3`, such as S3 Express One Zone, and streamed (chunked) uploads
 - presigned URLs
 - Signature Version 4A (multi-region)
 - removal of dot segments (`/a/../b`) from a path
@@ -76,8 +77,9 @@ Built with [zb](https://github.com/AdamBien/zb), tested with [zunit](https://git
 zb
 ```
 
-- `SignatureTest`: the example from the AWS Signature Version 4 documentation and eight cases of the AWS Signature Version 4 test suite, with the signatures AWS publishes; three more cases for a session token, an encoded path and a host with a port
+- `SignatureTest`: the example from the AWS Signature Version 4 documentation and eight cases of the AWS Signature Version 4 test suite, with the signatures AWS publishes; three more cases for a session token, an encoded path and a host with a port; the four examples of the [Amazon S3 documentation](https://docs.aws.amazon.com/AmazonS3/latest/developerguide/sig-v4-header-based-auth.html)
 - `WireTest`: a request sent through `java.net.http` arrives with the host, headers, query and payload that were signed
+- `S3WireTest`: an encoded object key and the payload hash arrive as they were signed
 - `FailureTest`: the three shapes in which AWS answers a refused request
 - `AccessTest`: credentials, region and endpoint from the environment
 

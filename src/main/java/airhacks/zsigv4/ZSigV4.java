@@ -8,7 +8,7 @@ import module java.net.http;
 /// and classifies the answer of a service that refuses a request.
 ///
 /// Copy this file into a project; it needs nothing but the JDK.
-/// Not covered: Amazon S3, presigned URLs, Signature Version 4A, removal of dot segments from a path.
+/// Not covered: presigned URLs, Signature Version 4A, removal of dot segments from a path.
 public class ZSigV4 {
 
     public static final String KEY_ID = "AWS_ACCESS_KEY_ID";
@@ -20,9 +20,11 @@ public class ZSigV4 {
     static final String BUILT_IN_REGION = "us-east-1";
     static final String ALGORITHM = "AWS4-HMAC-SHA256";
     static final String HMAC = "HmacSHA256";
+    static final String S3 = "s3";
     static final String TERMINATOR = "aws4_request";
     static final String HOST_HEADER = "host";
     static final String DATE_HEADER = "x-amz-date";
+    static final String PAYLOAD_HASH_HEADER = "x-amz-content-sha256";
     static final String TOKEN_HEADER = "x-amz-security-token";
     static final String AUTHORIZATION_HEADER = "authorization";
     static final DateTimeFormatter TIMESTAMP = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'").withZone(ZoneOffset.UTC);
@@ -75,7 +77,8 @@ public class ZSigV4 {
                 .headers(flattened(sent));
     }
 
-    /// The headers to add to a request so that the service accepts it: date, session token, authorization.
+    /// The headers to add to a request so that the service accepts it: date, session token, authorization,
+    /// for Amazon S3 also the hash of the payload.
     /// The given headers and the host are signed with them; the HTTP client sets the host itself.
     /// Fails with [Failure.Kind#ACCESS_MISSING] when the environment holds no credentials.
     public Map<String, String> headers(String service, String method, URI address, Map<String, String> headers, byte[] payload, Instant now) {
@@ -93,9 +96,13 @@ public class ZSigV4 {
         if (!isMissing(SESSION_TOKEN)) {
             signed.put(TOKEN_HEADER, this.environment.get(SESSION_TOKEN));
         }
+        var payloadHash = hex(sha256(payload));
+        if (S3.equals(service)) {
+            signed.put(PAYLOAD_HASH_HEADER, payloadHash);
+        }
         var signedNames = String.join(";", signed.keySet());
-        var canonicalRequest = String.join("\n", method, canonicalPath(sent), canonicalQuery(sent),
-                canonicalHeaders(signed), signedNames, hex(sha256(payload)));
+        var canonicalRequest = String.join("\n", method, canonicalPath(service, sent), canonicalQuery(sent),
+                canonicalHeaders(signed), signedNames, payloadHash);
         var scope = String.join("/", day, region(), service, TERMINATOR);
         var stringToSign = String.join("\n", ALGORITHM, timestamp, scope, hex(sha256(bytes(canonicalRequest))));
         var signature = hex(hmac(signingKey(day, service), stringToSign));
@@ -103,6 +110,9 @@ public class ZSigV4 {
         added.put(DATE_HEADER, timestamp);
         if (signed.containsKey(TOKEN_HEADER)) {
             added.put(TOKEN_HEADER, signed.get(TOKEN_HEADER));
+        }
+        if (S3.equals(service)) {
+            added.put(PAYLOAD_HASH_HEADER, payloadHash);
         }
         added.put(AUTHORIZATION_HEADER, "%s Credential=%s/%s, SignedHeaders=%s, Signature=%s"
                 .formatted(ALGORITHM, this.environment.get(KEY_ID), scope, signedNames, signature));
@@ -125,11 +135,14 @@ public class ZSigV4 {
         return address.getPort() < 0 ? address.getHost() : address.getHost() + ":" + address.getPort();
     }
 
-    /// AWS encodes every segment of the path as it is sent once more.
-    static String canonicalPath(URI address) {
+    /// AWS encodes every segment of the path as it is sent once more, except for Amazon S3.
+    static String canonicalPath(String service, URI address) {
         var path = address.getRawPath();
         if (path == null || path.isEmpty()) {
             return "/";
+        }
+        if (S3.equals(service)) {
+            return path;
         }
         return Stream.of(path.split("/", -1))
                 .map(ZSigV4::encoded)
@@ -209,11 +222,11 @@ public class ZSigV4 {
         static final String ERROR_TYPE_HEADER = "x-amzn-errortype";
         static final Set<String> EXPIRED_TYPES = Set.of("ExpiredTokenException", "ExpiredToken");
         static final Set<String> DENIED_TYPES = Set.of("AccessDeniedException", "AccessDenied", "UnrecognizedClientException",
-                "InvalidSignatureException", "SignatureDoesNotMatch", "InvalidClientTokenId", "IncompleteSignature",
+                "InvalidSignatureException", "SignatureDoesNotMatch", "InvalidClientTokenId", "InvalidToken", "IncompleteSignature",
                 "IncompleteSignatureException", "MissingAuthenticationToken", "MissingAuthenticationTokenException",
                 "UnauthorizedException", "UnauthorizedOperation", "AuthFailure");
         static final Set<String> THROTTLED_TYPES = Set.of("ThrottlingException", "Throttling", "ThrottledException",
-                "TooManyRequestsException", "RequestLimitExceeded");
+                "TooManyRequestsException", "RequestLimitExceeded", "SlowDown");
         static final Pattern JSON_TYPE = Pattern.compile("\"(?:__type|code|Code)\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"");
         static final Pattern JSON_MESSAGE = Pattern.compile("\"[mM]essage\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"");
         static final Pattern XML_TYPE = Pattern.compile("<Code>([^<]*)</Code>");
